@@ -53,7 +53,7 @@ interface ProductDetail {
     howToUse: string;
     ingredients: string;
     keyBenefits: { icon: string; title: string; desc: string }[];
-    sizes: { label: string; ml: string; price: number; active?: boolean }[];
+    sizes: { id?: string; label: string; ml: string; price: number; active?: boolean }[];
     inStock: boolean;
 }
 
@@ -79,6 +79,7 @@ function mapSupabaseToDisplay(p: SupabaseProduct): ProductDetail {
         ingredients: p.ingredients || 'See product packaging.',
         keyBenefits: p.key_benefits || [],
         sizes: (p.sizes && p.sizes.length > 0) ? p.sizes.map(s => ({
+            id: s.id,
             label: s.label,
             ml: s.ml || '',
             price: s.price,
@@ -359,6 +360,7 @@ function ProductInfo({ product }: { product: ProductDetail }) {
             image: product.images[0],
             price: currentSize.price,
             originalPrice: product.originalPrice,
+            sizeId: currentSize.id,
             size: currentSize.label,
         }, quantity);
         setShowAdded(true);
@@ -372,6 +374,7 @@ function ProductInfo({ product }: { product: ProductDetail }) {
             image: product.images[0],
             price: currentSize.price,
             originalPrice: product.originalPrice,
+            sizeId: currentSize.id,
             size: currentSize.label,
         }, quantity);
         router.push('/cart');

@@ -531,3 +531,291 @@ export async function submitReview(data: {
 }
 
 
+// ============================================================================
+// ADDRESSES
+// ============================================================================
+
+export interface SavedAddress {
+    id: string;
+    label: string;
+    full_name: string;
+    phone: string;
+    address_line_1: string;
+    address_line_2: string | null;
+    city: string;
+    state: string;
+    postal_code: string;
+    country: string;
+    landmark: string | null;
+    is_default: boolean;
+}
+
+export async function getUserAddresses(userId: string): Promise<SavedAddress[]> {
+    const supabase = getBrowserClient();
+    const { data, error } = await supabase
+        .from('addresses')
+        .select('id, label, full_name, phone, address_line_1, address_line_2, city, state, postal_code, country, landmark, is_default')
+        .eq('user_id', userId)
+        .order('is_default', { ascending: false })
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        console.error('Error fetching addresses:', error);
+        return [];
+    }
+    return data || [];
+}
+
+
+// ============================================================================
+// ORDERS & CHECKOUT
+// ============================================================================
+
+export type PaymentMethod = 'credit_card' | 'debit_card' | 'upi' | 'net_banking' | 'wallet' | 'cod' | 'emi';
+
+export interface ShippingAddress {
+    fullName: string;
+    phone: string;
+    addressLine1: string;
+    addressLine2?: string;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+    landmark?: string;
+}
+
+export interface OrderItem {
+    productId: string;
+    sizeId?: string;
+    productName: string;
+    productImage: string;
+    sizeLabel?: string;
+    unitPrice: number;
+    originalPrice?: number;
+    quantity: number;
+}
+
+export interface CreateOrderData {
+    userId: string;
+    items: OrderItem[];
+    shippingAddress: ShippingAddress;
+    paymentMethod: PaymentMethod;
+    couponId?: string;
+    couponCode?: string;
+    subtotal: number;
+    discountAmount: number;
+    shippingFee: number;
+    totalAmount: number;
+    notes?: string;
+}
+
+export interface CouponResult {
+    id: string;
+    code: string;
+    discountType: 'percentage' | 'fixed_amount' | 'free_shipping';
+    discountValue: number;
+    maxDiscountAmount: number | null;
+    minimumOrderValue: number;
+}
+
+export interface CreatedOrder {
+    id: string;
+    orderNumber: string;
+    status: string;
+    totalAmount: number;
+    paymentMethod: string;
+    createdAt: string;
+}
+
+// ============================================================================
+// VALIDATE COUPON
+// ============================================================================
+
+export async function validateCoupon(
+    code: string,
+    subtotal: number
+): Promise<{ coupon: CouponResult | null; error: string | null }> {
+    const supabase = getBrowserClient();
+
+    const { data, error } = await supabase
+        .from('coupons')
+        .select('id, code, discount_type, discount_value, max_discount_amount, minimum_order_value, usage_limit, usage_count, is_active, starts_at, expires_at')
+        .ilike('code', code)
+        .single();
+
+    if (error || !data) {
+        return { coupon: null, error: 'Invalid coupon code.' };
+    }
+
+    // Check if active
+    if (!data.is_active) {
+        return { coupon: null, error: 'This coupon is no longer active.' };
+    }
+
+    // Check usage limit
+    if (data.usage_limit && data.usage_count >= data.usage_limit) {
+        return { coupon: null, error: 'This coupon has reached its usage limit.' };
+    }
+
+    // Check expiry
+    if (data.expires_at && new Date(data.expires_at) < new Date()) {
+        return { coupon: null, error: 'This coupon has expired.' };
+    }
+
+    // Check start date
+    if (data.starts_at && new Date(data.starts_at) > new Date()) {
+        return { coupon: null, error: 'This coupon is not yet active.' };
+    }
+
+    // Check minimum order value
+    if (data.minimum_order_value && subtotal < data.minimum_order_value) {
+        return { coupon: null, error: `Minimum order value of ₹${data.minimum_order_value} required.` };
+    }
+
+    return {
+        coupon: {
+            id: data.id,
+            code: data.code,
+            discountType: data.discount_type,
+            discountValue: data.discount_value,
+            maxDiscountAmount: data.max_discount_amount,
+            minimumOrderValue: data.minimum_order_value || 0,
+        },
+        error: null,
+    };
+}
+
+/**
+ * Calculate discount amount from a coupon result and subtotal.
+ */
+export function calculateDiscount(coupon: CouponResult, subtotal: number): number {
+    if (coupon.discountType === 'percentage') {
+        const raw = (coupon.discountValue / 100) * subtotal;
+        return coupon.maxDiscountAmount ? Math.min(raw, coupon.maxDiscountAmount) : raw;
+    }
+    if (coupon.discountType === 'fixed_amount') {
+        return Math.min(coupon.discountValue, subtotal);
+    }
+    // free_shipping — discount is 0 on subtotal, shipping handled separately
+    return 0;
+}
+
+// ============================================================================
+// CREATE ORDER
+// ============================================================================
+
+export async function createOrder(
+    data: CreateOrderData
+): Promise<{ order: CreatedOrder | null; error: string | null }> {
+    const supabase = getBrowserClient();
+
+    // 1. Insert order
+    const { data: orderData, error: orderError } = await supabase
+        .from('orders')
+        .insert({
+            user_id: data.userId,
+            status: 'pending',
+            payment_status: data.paymentMethod === 'cod' ? 'pending' : 'pending',
+            payment_method: data.paymentMethod,
+            subtotal: data.subtotal,
+            discount_amount: data.discountAmount,
+            shipping_fee: data.shippingFee,
+            tax_amount: 0,
+            total_amount: data.totalAmount,
+            coupon_id: data.couponId || null,
+            coupon_code: data.couponCode || null,
+            currency: 'INR',
+            // Shipping address snapshot
+            shipping_name: data.shippingAddress.fullName,
+            shipping_phone: data.shippingAddress.phone,
+            shipping_address_1: data.shippingAddress.addressLine1,
+            shipping_address_2: data.shippingAddress.addressLine2 || null,
+            shipping_city: data.shippingAddress.city,
+            shipping_state: data.shippingAddress.state,
+            shipping_postal: data.shippingAddress.postalCode,
+            shipping_country: data.shippingAddress.country,
+            // Billing = shipping for now
+            billing_name: data.shippingAddress.fullName,
+            billing_phone: data.shippingAddress.phone,
+            billing_address_1: data.shippingAddress.addressLine1,
+            billing_address_2: data.shippingAddress.addressLine2 || null,
+            billing_city: data.shippingAddress.city,
+            billing_state: data.shippingAddress.state,
+            billing_postal: data.shippingAddress.postalCode,
+            billing_country: data.shippingAddress.country,
+            notes: data.notes || null,
+        })
+        .select('id, order_number, status, total_amount, payment_method, created_at')
+        .single();
+
+    if (orderError || !orderData) {
+        console.error('Error creating order:', orderError);
+        return { order: null, error: orderError?.message || 'Failed to create order.' };
+    }
+
+    // 2. Insert order items
+    const orderItems = data.items.map((item) => ({
+        order_id: orderData.id,
+        product_id: item.productId,
+        size_id: item.sizeId || null,
+        product_name: item.productName,
+        product_image: item.productImage,
+        size_label: item.sizeLabel || null,
+        unit_price: item.unitPrice,
+        original_price: item.originalPrice || null,
+        quantity: item.quantity,
+        line_total: item.unitPrice * item.quantity,
+    }));
+
+    const { error: itemsError } = await supabase
+        .from('order_items')
+        .insert(orderItems);
+
+    if (itemsError) {
+        console.error('Error creating order items:', itemsError);
+        // Order was created but items failed — still return order
+    }
+
+    // 3. Insert initial status history
+    await supabase
+        .from('order_status_history')
+        .insert({
+            order_id: orderData.id,
+            status: 'pending',
+            note: 'Order placed by customer',
+            changed_by: data.userId,
+        });
+
+    // 4. Increment coupon usage if applicable
+    if (data.couponId) {
+        try {
+            const { data: couponData } = await supabase
+                .from('coupons')
+                .select('usage_count')
+                .eq('id', data.couponId)
+                .single();
+
+            if (couponData) {
+                await supabase
+                    .from('coupons')
+                    .update({ usage_count: (couponData.usage_count || 0) + 1 })
+                    .eq('id', data.couponId);
+            }
+        } catch {
+            // Non-critical — order is already placed
+        }
+    }
+
+    return {
+        order: {
+            id: orderData.id,
+            orderNumber: orderData.order_number,
+            status: orderData.status,
+            totalAmount: orderData.total_amount,
+            paymentMethod: orderData.payment_method,
+            createdAt: orderData.created_at,
+        },
+        error: null,
+    };
+}

@@ -1,5 +1,5 @@
 ﻿Ôû▓ Next.js 16.1.6 (Turbopack)
-- Environments: .env.local
+- Environments:.local
 
 node.exe : ÔÜá The 
 "middleware" file 

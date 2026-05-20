@@ -408,7 +408,8 @@ export default function CartPage() {
                         </div>
 
                         {/* Checkout Button */}
-                        <button style={{
+                        <Link href="/checkout" style={{
+                            display: 'block', textAlign: 'center', boxSizing: 'border-box', textDecoration: 'none',
                             width: '100%', padding: '16px', background: '#f5c518', color: '#1a1a1a',
                             border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700,
                             letterSpacing: '0.5px', cursor: 'pointer', transition: 'all 0.2s ease',
@@ -418,7 +419,7 @@ export default function CartPage() {
                             onMouseLeave={(e) => { e.currentTarget.style.background = '#f5c518'; e.currentTarget.style.transform = 'translateY(0)'; }}
                         >
                             Proceed to Checkout
-                        </button>
+                        </Link>
 
                         {/* Trust Icons */}
                         <div style={{
